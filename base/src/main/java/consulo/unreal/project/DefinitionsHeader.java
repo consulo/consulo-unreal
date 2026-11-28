@@ -26,7 +26,8 @@ import java.util.Set;
 
 /**
  * Reads the {@code #define}s of the {@code Definitions.h} UnrealBuildTool generates for a module, following its
- * {@code #include} of the shared definitions header. Function-like macros are skipped. Other force-included headers
+ * {@code #include} of the shared definitions header. A function-like macro is defined with its parameter list in the
+ * name ({@code NAME(a,b)}), as a {@code -D} define is. Other force-included headers
  * (precompiled header sources) are not read: they pull in the engine itself.
  */
 final class DefinitionsHeader {
@@ -78,8 +79,17 @@ final class DefinitionsHeader {
         while (end < definition.length() && Character.isJavaIdentifierPart(definition.charAt(end))) {
             end++;
         }
-        if (end == 0 || (end < definition.length() && definition.charAt(end) == '(')) {
+        if (end == 0) {
             return;
+        }
+        // a function-like macro keeps its parameter list in the name, as a -D define does: NAME(a,b) - UnrealBuildTool
+        // writes some, e.g. IMPLEMENT_ENCRYPTION_KEY_REGISTRATION(), which IMPLEMENT_PRIMARY_GAME_MODULE expands to
+        if (end < definition.length() && definition.charAt(end) == '(') {
+            int close = definition.indexOf(')', end);
+            if (close < 0) {
+                return;
+            }
+            end = close + 1;
         }
         settings.define(definition.substring(0, end), definition.substring(end).trim());
     }
