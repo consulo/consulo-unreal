@@ -61,7 +61,30 @@
 					  dependency on the classpath makes all bindings uniformly discoverable.
 					-->
 					<useModulePath>false</useModulePath>
+					<!-- the IDE home and the test projects stay in target, not /tmp -->
+					<systemPropertyVariables>
+						<java.io.tmpdir>${project.build.directory}/tmp</java.io.tmpdir>
+					</systemPropertyVariables>
 				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-antrun-plugin</artifactId>
+				<version>3.1.0</version>
+				<executions>
+					<execution>
+						<id>test-tmpdir</id>
+						<phase>process-test-resources</phase>
+						<goals>
+							<goal>run</goal>
+						</goals>
+						<configuration>
+							<target>
+								<mkdir dir="${project.build.directory}/tmp"/>
+							</target>
+						</configuration>
+					</execution>
+				</executions>
 			</plugin>
 		</plugins>
 	</build>

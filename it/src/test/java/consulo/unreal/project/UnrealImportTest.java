@@ -50,6 +50,7 @@ import consulo.platform.Platform;
 import consulo.project.Project;
 import consulo.project.content.library.ProjectLibraryTable;
 import consulo.unreal.UnrealConstants;
+import consulo.unreal.UnrealUtil;
 import consulo.unreal.engine.UnrealEngine;
 import consulo.virtualFileSystem.util.VirtualFileUtil;
 import org.junit.jupiter.api.Test;
@@ -115,6 +116,20 @@ public class UnrealImportTest {
                 VirtualFileUtil.pathToUrl(source.resolve("Programs/Shared").toString())),
             List.of(buildLibrary.getUrls(BinariesOrderRootType.ID)));
 
+        // the engine plugins the target compiles - not Unused - their Private left out unless a contributor keeps it
+        Path plugins = engineHome.resolve("Engine/Plugins");
+        Library pluginLibrary = ReadAction.compute(() ->
+            ProjectLibraryTable.getInstance(project).getLibraryByName(ENGINE_MODULE + UnrealConstants.ENGINE_PLUGIN_LIBRARY_SUFFIX));
+        assertNotNull(pluginLibrary, "the library of the engine plugin sources must be created");
+        assertEquals(List.of(VirtualFileUtil.pathToUrl(plugins.resolve("Angelscript/Source").toString()),
+                VirtualFileUtil.pathToUrl(plugins.resolve("Runtime/Foo/Source").toString())),
+            List.of(pluginLibrary.getUrls(BinariesOrderRootType.ID)));
+        assertEquals(urls(plugins.resolve("Runtime/Foo/Source/Foo/Private"), plugins.resolve("Runtime/Foo/Source/ThirdParty")),
+            new TreeSet<>(List.of(pluginLibrary.getExcludedRootUrls())));
+        LibraryOrderEntry pluginEntry = ReadAction.compute(() -> findLibraryEntry(engineModule, pluginLibrary));
+        assertNotNull(pluginEntry, "the engine module must have the engine plugin library");
+        assertTrue(pluginEntry.isExported(), "the engine module must export the engine plugin library to the project modules");
+
         Module projectModule = findModule(project, PROJECT + UnrealConstants.PROJECT_FILE_EXTENSION);
         Set<String> excluded = ReadAction.compute(() -> excludedUrls(projectModule));
         assertTrue(excluded.containsAll(urls(projectDirectory.resolve("Build"),
@@ -172,7 +187,11 @@ public class UnrealImportTest {
         UnrealProjectResolver.createProjectModule(projectNode, PROJECT + UnrealConstants.PROJECT_FILE_EXTENSION, projectDirectory, projectPath);
         UnrealEngine engine = new UnrealEngine(Platform.current(), engineHome);
         DataNode<ModuleData> engineModule =
-            UnrealProjectResolver.createEngineModule(projectNode, engine, projectPath, RULES_MODULE, List.of(new UnrealCompileSettings()));
+            UnrealProjectResolver.createEngineModule(projectNode, engine, projectPath, RULES_MODULE, List.of(new UnrealCompileSettings()),
+                UnrealUtil.findEnginePlugins(engineHome, List.of(engineModule(engineHome, "Foo", "Engine/Plugins/Runtime/Foo/Source/Foo"),
+                    engineModule(engineHome, "AngelscriptCode", "Engine/Plugins/Angelscript/Source/AngelscriptCode"),
+                    engineModule(engineHome, "Core", "Engine/Source/Runtime/Core"))),
+                plugin -> plugin.name().equals("Angelscript"));
 
         Path gameSource = projectDirectory.resolve("Source").resolve(PROJECT);
         ModuleData gameModule = new ModuleData(PROJECT, UnrealConstants.SYSTEM_ID, PROJECT, gameSource.toString(), projectPath);
@@ -191,6 +210,10 @@ public class UnrealImportTest {
                     () -> dataManager.importData(ProjectKeys.PROJECT, List.of(projectNode), project, true));
             }
         });
+    }
+
+    private static UbtTarget.UbtModule engineModule(Path engineHome, String name, String directory) {
+        return new UbtTarget.UbtModule(name, engineHome.resolve(directory).normalize(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     private static Path createProject(Path directory) throws IOException {
@@ -212,6 +235,15 @@ public class UnrealImportTest {
         createFile(home.resolve("Engine/Source/Programs/UnrealBuildTool/UnrealBuildTool.cs"), "");
         createFile(home.resolve("Engine/Source/Programs/Shared/EpicGames.Core/Log.cs"), "");
         createFile(home.resolve("Engine/Source/Programs/UnrealHeaderTool/Main.cpp"), "");
+        createFile(home.resolve("Engine/Plugins/Runtime/Foo/Foo.uplugin"), "{}");
+        createFile(home.resolve("Engine/Plugins/Runtime/Foo/Source/Foo/Public/Foo.h"), "#pragma once");
+        createFile(home.resolve("Engine/Plugins/Runtime/Foo/Source/Foo/Private/Foo.cpp"), "int foo;");
+        createFile(home.resolve("Engine/Plugins/Runtime/Foo/Source/ThirdParty/lib/lib.h"), "");
+        createFile(home.resolve("Engine/Plugins/Runtime/Unused/Unused.uplugin"), "{}");
+        createFile(home.resolve("Engine/Plugins/Runtime/Unused/Source/Unused/Public/Unused.h"), "#pragma once");
+        createFile(home.resolve("Engine/Plugins/Angelscript/Angelscript.uplugin"), "{}");
+        createFile(home.resolve("Engine/Plugins/Angelscript/Source/AngelscriptCode/Public/AngelscriptManager.h"), "#pragma once");
+        createFile(home.resolve("Engine/Plugins/Angelscript/Source/AngelscriptCode/Private/Binds/Bind_TArray.cpp"), "int bind;");
         return home;
     }
 

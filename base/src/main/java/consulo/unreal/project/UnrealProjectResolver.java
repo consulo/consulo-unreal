@@ -17,6 +17,7 @@
 package consulo.unreal.project;
 
 import com.google.gson.JsonParseException;
+import consulo.application.Application;
 import consulo.externalSystem.model.DataNode;
 import consulo.externalSystem.model.ProjectKeys;
 import consulo.externalSystem.model.project.ContentRootData;
@@ -48,6 +49,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import static consulo.unreal.UnrealConstants.SYSTEM_ID;
 
@@ -122,8 +124,11 @@ public class UnrealProjectResolver implements ExternalSystemProjectResolver<Unre
 
         DataNode<ModuleData> engineModuleNode = null;
         if (settings == null || settings.isIndexEngineSources()) {
+            List<UnrealEnginePlugin> enginePlugins = UnrealUtil.findEnginePlugins(engine.getHome(), ubtTarget.modules().values());
+            List<UnrealImportContributor> contributors = Application.get().getExtensionPoint(UnrealImportContributor.class).getExtensionList();
             engineModuleNode = createEngineModule(projectNode, engine, projectPath, projectFile.name() + UnrealConstants.RULES_MODULE_SUFFIX,
-                compileSettings.values());
+                compileSettings.values(), enginePlugins,
+                plugin -> contributors.stream().anyMatch(contributor -> contributor.isPrivateSourceIndexed(plugin)));
         }
 
         Map<String, DataNode<ModuleData>> moduleNodes = new LinkedHashMap<>();
@@ -246,6 +251,9 @@ public class UnrealProjectResolver implements ExternalSystemProjectResolver<Unre
      * <li>a module exporting the library {@code UE <version> Sources} of {@code Engine/Source}. Every project module
      * depends on it, so the engine headers are indexed once, with the defines and include paths of all the project
      * modules together</li>
+     * <li>the library {@code UE <version> Plugin Sources} of the {@code Source} of the engine plugins the target compiles,
+     * exported by the same module, their {@code Private} directories left out unless an {@link UnrealImportContributor}
+     * keeps them</li>
      * <li>the library {@code UE <version> Build Sources} of UnrealBuildTool and the {@code EpicGames.*} libraries, for the
      * module of the build scripts, which compile against them</li>
      * </ul>
@@ -254,7 +262,9 @@ public class UnrealProjectResolver implements ExternalSystemProjectResolver<Unre
                                                    UnrealEngine engine,
                                                    String projectPath,
                                                    String rulesModuleName,
-                                                   Iterable<UnrealCompileSettings> projectSettings) {
+                                                   Iterable<UnrealCompileSettings> projectSettings,
+                                                   List<UnrealEnginePlugin> enginePlugins,
+                                                   Predicate<UnrealEnginePlugin> privateSourceIndexed) {
         String name = engineModuleName(engine);
         Path sourceDirectory = engine.getSourceDirectory();
         ModuleData moduleData = new ModuleData(name, SYSTEM_ID, name, sourceDirectory.toString(), projectPath);
@@ -270,6 +280,23 @@ public class UnrealProjectResolver implements ExternalSystemProjectResolver<Unre
             UnrealUtil.findEngineLibraryExcludes(sourceDirectory),
             List.of(name)
         ));
+
+        List<String> pluginSources = new ArrayList<>();
+        List<String> pluginExcludes = new ArrayList<>();
+        for (UnrealEnginePlugin plugin : enginePlugins) {
+            if (Files.isDirectory(plugin.getSourceDirectory())) {
+                pluginSources.add(plugin.getSourceDirectory().toString());
+                pluginExcludes.addAll(UnrealUtil.findEnginePluginExcludes(plugin, privateSourceIndexed.test(plugin)));
+            }
+        }
+        if (!pluginSources.isEmpty()) {
+            projectNode.createChild(UnrealEngineLibraryData.KEY, new UnrealEngineLibraryData(
+                name + UnrealConstants.ENGINE_PLUGIN_LIBRARY_SUFFIX,
+                pluginSources,
+                pluginExcludes,
+                List.of(name)
+            ));
+        }
 
         List<String> buildSources = new ArrayList<>();
         for (String program : UnrealConstants.KEPT_ENGINE_PROGRAMS) {

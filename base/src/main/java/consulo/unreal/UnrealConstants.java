@@ -71,6 +71,11 @@ public interface UnrealConstants {
      */
     String ENGINE_BUILD_LIBRARY_SUFFIX = " Build Sources";
 
+    /**
+     * Suffix of the library of the sources of the engine plugins a target compiles: {@code UE 5.8.4 Plugin Sources}.
+     */
+    String ENGINE_PLUGIN_LIBRARY_SUFFIX = " Plugin Sources";
+
     String ENGINE_PROGRAMS_DIRECTORY = "Programs";
 
     /**

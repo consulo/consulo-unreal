@@ -27,6 +27,8 @@ import consulo.unreal.engine.UnrealEngineLocator;
 import consulo.unreal.engine.UnrealEngineSdkType;
 import consulo.unreal.localize.UnrealLocalize;
 import consulo.unreal.project.UProjectFile;
+import consulo.unreal.project.UbtTarget;
+import consulo.unreal.project.UnrealEnginePlugin;
 import consulo.unreal.setting.UnrealExecutionSettings;
 import consulo.unreal.setting.UnrealProjectSettings;
 import consulo.unreal.setting.UnrealSettings;
@@ -39,7 +41,9 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 
 public final class UnrealUtil {
@@ -272,23 +276,82 @@ public final class UnrealUtil {
     }
 
     /**
-     * What the engine library leaves out of {@code Engine/Source}: the third party code, the programs (UnrealBuildTool
-     * lives in the engine module) and the {@code Private} directory of every engine module.
+     * The engine plugins of the modules a target compiles: for each module under {@code Engine/Plugins}, the nearest
+     * directory above it holding a {@code .uplugin} file.
      */
-    public static List<String> findEngineLibraryExcludes(Path sourceDirectory) {
-        List<String> excludes = new ArrayList<>();
-        Path programs = sourceDirectory.resolve(UnrealConstants.ENGINE_PROGRAMS_DIRECTORY);
+    public static List<UnrealEnginePlugin> findEnginePlugins(Path engineHome, Collection<UbtTarget.UbtModule> modules) {
+        Path pluginsRoot = engineHome.resolve("Engine").resolve(UnrealConstants.PLUGINS_DIRECTORY).normalize();
+        TreeMap<Path, UnrealEnginePlugin> plugins = new TreeMap<>();
+        for (UbtTarget.UbtModule module : modules) {
+            if (!module.isUnder(pluginsRoot)) {
+                continue;
+            }
+            for (Path directory = module.directory(); directory != null && directory.startsWith(pluginsRoot) && !directory.equals(pluginsRoot);
+                 directory = directory.getParent()) {
+                if (plugins.containsKey(directory)) {
+                    break;
+                }
+                String name = findPluginFileName(directory);
+                if (name != null) {
+                    plugins.put(directory, new UnrealEnginePlugin(name, directory));
+                    break;
+                }
+            }
+        }
+        return List.copyOf(plugins.values());
+    }
+
+    private static @Nullable String findPluginFileName(Path directory) {
+        try (Stream<Path> files = Files.list(directory)) {
+            return files.map(file -> file.getFileName().toString())
+                .filter(name -> name.endsWith(UnrealConstants.PLUGIN_FILE_EXTENSION))
+                .map(name -> name.substring(0, name.length() - UnrealConstants.PLUGIN_FILE_EXTENSION.length()))
+                .sorted()
+                .findFirst()
+                .orElse(null);
+        }
+        catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * What the library of the engine plugins leaves out of a plugin's {@code Source}: its third party code and, unless
+     * kept, the {@code Private} directory of every module.
+     */
+    public static List<String> findEnginePluginExcludes(UnrealEnginePlugin plugin, boolean keepPrivate) {
+        Path sourceDirectory = plugin.getSourceDirectory();
         List<Path> topLevel = new ArrayList<>();
         for (String directory : UnrealConstants.EXCLUDED_ENGINE_SOURCE_DIRECTORIES) {
             topLevel.add(sourceDirectory.resolve(directory));
         }
-        topLevel.add(programs);
+        return findExcludes(sourceDirectory, topLevel, !keepPrivate);
+    }
+
+    /**
+     * What the engine library leaves out of {@code Engine/Source}: the third party code, the programs (UnrealBuildTool
+     * lives in the engine module) and the {@code Private} directory of every engine module.
+     */
+    public static List<String> findEngineLibraryExcludes(Path sourceDirectory) {
+        List<Path> topLevel = new ArrayList<>();
+        for (String directory : UnrealConstants.EXCLUDED_ENGINE_SOURCE_DIRECTORIES) {
+            topLevel.add(sourceDirectory.resolve(directory));
+        }
+        topLevel.add(sourceDirectory.resolve(UnrealConstants.ENGINE_PROGRAMS_DIRECTORY));
+        return findExcludes(sourceDirectory, topLevel, true);
+    }
+
+    private static List<String> findExcludes(Path sourceDirectory, List<Path> topLevel, boolean excludePrivate) {
+        List<String> excludes = new ArrayList<>();
+        if (!Files.isDirectory(sourceDirectory)) {
+            return excludes;
+        }
         try {
             Files.walkFileTree(sourceDirectory, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
                     if (topLevel.contains(directory)
-                        || directory.getFileName().toString().equals(UnrealConstants.ENGINE_PRIVATE_DIRECTORY)) {
+                        || excludePrivate && directory.getFileName().toString().equals(UnrealConstants.ENGINE_PRIVATE_DIRECTORY)) {
                         excludes.add(directory.toString());
                         return FileVisitResult.SKIP_SUBTREE;
                     }
